@@ -1,0 +1,21 @@
+# Advent of Code puzzle inputs stay local (do not redistribute them)
+**/inputs/*
+!**/inputs/.gitkeep
+
+# Go
+*.exe
+*.test
+*.out
+**/vendor/
+
+# Rust
+**/target/
+
+# Node / Bun
+**/node_modules/
+*.tsbuildinfo
+
+# Editor / OS
+.DS_Store
+.idea/
+.vscode/

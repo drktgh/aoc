@@ -1,0 +1,278 @@
+#!/usr/bin/env bash
+# Advent of Code runner. See README for usage.
+set -euo pipefail
+
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+LANGUAGES="go (golang), py (python), rs (rust), ts (typescript/bun)"
+
+usage() {
+  cat <<EOF
+Usage:
+  ./run <day> <language> [--example] [--year YYYY]   run a solution
+  ./run new <day> <language> [--year YYYY]           create a day from templates/
+  ./run fetch <day> [--year YYYY]                    download input (needs AOC_SESSION)
+  ./run --help
+
+Languages: $LANGUAGES
+
+Examples:
+  ./run 1 go
+  ./run 1 py --example
+  ./run new 2 rs
+  AOC_SESSION=... ./run fetch 1
+EOF
+}
+
+die() { printf 'error: %s\n' "$*" >&2; exit 1; }
+info() { printf '%s\n' "$*" >&2; }
+
+latest_year() {
+  local y
+  y="$(find "$ROOT" -mindepth 1 -maxdepth 1 -type d -name '[0-9][0-9][0-9][0-9]' -printf '%f\n' 2>/dev/null | sort -n | tail -1)"
+  printf '%s' "${y:-$(date +%Y)}"
+}
+
+normalize_lang() {
+  case "${1,,}" in
+    go|golang) printf 'go' ;;
+    py|python|python3) printf 'py' ;;
+    rs|rust) printf 'rs' ;;
+    ts|typescript|bun) printf 'ts' ;;
+    *) die "unknown language '$1' (use: $LANGUAGES)" ;;
+  esac
+}
+
+if [[ $# -eq 0 ]]; then usage; exit 1; fi
+case "$1" in
+  -h|--help|help) usage; exit 0 ;;
+esac
+
+cmd="$1"; shift
+case "$cmd" in
+  new)
+    [[ $# -ge 1 ]] || die "missing day number"
+    day="$1"; shift
+    [[ $# -ge 1 ]] || die "missing language"
+    lang="$(normalize_lang "$1")"; shift
+    ;;
+  fetch)
+    [[ $# -ge 1 ]] || die "missing day number"
+    day="$1"; shift
+    lang=""
+    ;;
+  *)
+    day="$cmd"
+    [[ $# -ge 1 ]] || die "missing language"
+    lang="$(normalize_lang "$1")"; shift
+    ;;
+esac
+
+[[ "$day" =~ ^[0-9]{1,2}$ ]] || die "day must be a number from 1 to 25"
+day=$((10#$day))
+(( day >= 1 && day <= 25 )) || die "day must be between 1 and 25"
+
+example=0
+year=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --example) example=1 ;;
+    --year)
+      [[ $# -ge 2 ]] || die "--year needs a value"
+      year="$2"; shift
+      ;;
+    *) die "unknown argument '$1'" ;;
+  esac
+  shift
+done
+
+[[ -z "$year" ]] && year="$(latest_year)"
+[[ "$year" =~ ^[0-9]{4}$ ]] || die "year must be four digits"
+
+base="$ROOT/$year"
+input_dir="$base/inputs"
+
+ensure_layout() {
+  mkdir -p "$input_dir"
+  [[ -e "$input_dir/.gitkeep" ]] || : > "$input_dir/.gitkeep"
+}
+
+render_template() {
+  local src="$1" dest="$2" content
+  [[ -f "$src" ]] || die "missing template ${src#"$ROOT"/}"
+  content="$(<"$src")"
+  content="${content//'{{YEAR}}'/$year}"
+  content="${content//'{{DAY2}}'/$(printf '%02d' "$day")}"
+  content="${content//'{{DAY}}'/$day}"
+  content="${content//'{{TITLE}}'/$title}"
+  content="${content//'{{STAMP}}'/$stamp}"
+  mkdir -p "$(dirname "$dest")"
+  printf '%s\n' "$content" > "$dest"
+}
+
+fetch_title() {
+  local html title
+  html="$(curl -fsS --max-time 5 -A "aoc-runner/1.0 (github.com/drktgh/aoc)" \
+    "https://adventofcode.com/$year/day/$day" 2>/dev/null || true)"
+  title="$(printf '%s' "$html" | sed -n 's|.*<h2>--- Day [0-9]*: \(.*\) ---</h2>.*|\1|p' | head -1)"
+  printf '%s' "${title:-Day $day}"
+}
+
+ensure_go() {
+  mkdir -p "$base/golang"
+  [[ -f "$base/golang/go.mod" ]] || render_template "$ROOT/templates/go/go.mod" "$base/golang/go.mod"
+}
+
+ensure_python() {
+  mkdir -p "$base/python"
+}
+
+ensure_rust() {
+  mkdir -p "$base/rust/src/bin"
+  [[ -f "$base/rust/Cargo.toml" ]] || render_template "$ROOT/templates/rust/Cargo.toml" "$base/rust/Cargo.toml"
+}
+
+ensure_typescript() {
+  mkdir -p "$base/typescript"
+  [[ -f "$base/typescript/package.json" ]] || render_template "$ROOT/templates/typescript/package.json" "$base/typescript/package.json"
+  [[ -f "$base/typescript/tsconfig.json" ]] || cp "$ROOT/templates/typescript/tsconfig.json" "$base/typescript/tsconfig.json"
+}
+
+new_day() {
+  ensure_layout
+  title="$(fetch_title)"
+  stamp="$(date +'%d/%m/%y %H:%M')"
+  case "$lang" in
+    go)
+      ensure_go
+      dest="$base/golang/day$day.go"
+      [[ -e "$dest" ]] && die "already exists: ${dest#"$ROOT"/}"
+      render_template "$ROOT/templates/go/day.go" "$dest"
+      ;;
+    py)
+      ensure_python
+      dest="$base/python/day$day.py"
+      [[ -e "$dest" ]] && die "already exists: ${dest#"$ROOT"/}"
+      render_template "$ROOT/templates/python/day.py" "$dest"
+      ;;
+    rs)
+      ensure_rust
+      dest="$base/rust/src/bin/day$day.rs"
+      [[ -e "$dest" ]] && die "already exists: ${dest#"$ROOT"/}"
+      render_template "$ROOT/templates/rust/day.rs" "$dest"
+      ;;
+    ts)
+      ensure_typescript
+      dest="$base/typescript/day$day.ts"
+      [[ -e "$dest" ]] && die "already exists: ${dest#"$ROOT"/}"
+      render_template "$ROOT/templates/typescript/day.ts" "$dest"
+      ;;
+  esac
+  info "created ${dest#"$ROOT"/}"
+  info "input goes in ${input_dir#"$ROOT"/}/day$day.txt"
+}
+
+fetch_input() {
+  ensure_layout
+  local file="$input_dir/day$day.txt"
+  [[ -e "$file" ]] && die "input already exists: ${file#"$ROOT"/}"
+  [[ -n "${AOC_SESSION:-}" ]] || die "set AOC_SESSION to your adventofcode.com session cookie"
+  command -v curl >/dev/null || die "curl is required"
+
+  local tmp http
+  tmp="$(mktemp)"
+  if ! http="$(curl -sS -o "$tmp" -w '%{http_code}' \
+    -b "session=$AOC_SESSION" \
+    "https://adventofcode.com/$year/day/$day/input")"; then
+    rm -f "$tmp"
+    die "curl failed"
+  fi
+  if [[ "$http" != "200" ]]; then
+    head -c 300 "$tmp" >&2 || true
+    printf '\n' >&2
+    rm -f "$tmp"
+    die "download failed (HTTP $http)"
+  fi
+  if head -c 64 "$tmp" | grep -qi '<!doctype\|<html'; then
+    rm -f "$tmp"
+    die "download returned HTML, not a puzzle input (check AOC_SESSION)"
+  fi
+  [[ -s "$tmp" ]] || { rm -f "$tmp"; die "downloaded input is empty"; }
+  mv "$tmp" "$file"
+  info "saved ${file#"$ROOT"/}"
+}
+
+title=""
+stamp=""
+INPUT=""
+resolve_input() {
+  local candidate
+  if (( example )); then
+    for candidate in \
+      "$input_dir/day${day}_example.txt" \
+      "$input_dir/day$(printf '%02d' "$day")_example.txt" \
+      "$input_dir/example$day.txt"; do
+      if [[ -f "$candidate" ]]; then INPUT="$candidate"; return 0; fi
+    done
+    die "no example input: expected ${input_dir#"$ROOT"/}/day${day}_example.txt"
+  fi
+  for candidate in "$input_dir/day$day.txt" "$input_dir/day$(printf '%02d' "$day").txt"; do
+    if [[ -f "$candidate" ]]; then INPUT="$candidate"; return 0; fi
+  done
+  INPUT=""
+}
+
+run_solution() {
+  local status=0 start end stdin_file
+  resolve_input
+  stdin_file="$INPUT"
+  if [[ -z "$stdin_file" ]]; then
+    info "warning: no input for day $day ($year); running with empty stdin"
+    stdin_file=/dev/null
+  fi
+
+  start="${EPOCHREALTIME:-}"
+  (
+    case "$lang" in
+      go)
+        cd "$base/golang"
+        if [[ -f "day$day.go" ]]; then
+          go run "day$day.go"
+        elif [[ -f "day$day/main.go" ]]; then
+          go run "./day$day"
+        else
+          die "missing ${base#"$ROOT"/}/golang/day$day.go (create it with: ./run new $day go)"
+        fi
+        ;;
+      py)
+        cd "$base/python"
+        [[ -f "day$day.py" ]] || die "missing ${base#"$ROOT"/}/python/day$day.py (create it with: ./run new $day py)"
+        python3 "day$day.py"
+        ;;
+      rs)
+        cd "$base/rust"
+        [[ -f "src/bin/day$day.rs" ]] || die "missing ${base#"$ROOT"/}/rust/src/bin/day$day.rs (create it with: ./run new $day rs)"
+        cargo run --quiet --bin "day$day"
+        ;;
+      ts)
+        cd "$base/typescript"
+        [[ -f "day$day.ts" ]] || die "missing ${base#"$ROOT"/}/typescript/day$day.ts (create it with: ./run new $day ts)"
+        bun run "day$day.ts"
+        ;;
+    esac
+  ) < "$stdin_file" || status=$?
+  end="${EPOCHREALTIME:-}"
+
+  if [[ -n "$start" && -n "$end" ]]; then
+    awk -v s="$start" -v e="$end" 'BEGIN { printf "elapsed: %.2fs\n", e - s }' >&2
+  fi
+  return "$status"
+}
+
+case "$cmd" in
+  new) new_day ;;
+  fetch)
+    (( example == 0 )) || die "--example is only valid when running a solution"
+    fetch_input
+    ;;
+  *) run_solution ;;
+esac
